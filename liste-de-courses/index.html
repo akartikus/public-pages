@@ -101,9 +101,16 @@
   var m = location.hash.match(/l=([A-Za-z0-9_-]{16,})/);
   if(m) secret = m[1];
   if(!secret){
-    secret = newSecret();
-    history.replaceState(null, "", "#l=" + secret);
+    // Rouvrir le lien sans code retrouve la dernière liste utilisée
+    // sur cet appareil, au lieu d'en créer une nouvelle vide.
+    try{
+      var stored = localStorage.getItem("courses:lastSecret");
+      if(stored && /^[A-Za-z0-9_-]{16,}$/.test(stored)) secret = stored;
+    }catch(e){}
   }
+  if(!secret) secret = newSecret();
+  history.replaceState(null, "", "#l=" + secret);
+  try{ localStorage.setItem("courses:lastSecret", secret); }catch(e){}
   var TOPIC = "liste-courses/" + secret;
 
   // ---------- État ----------
