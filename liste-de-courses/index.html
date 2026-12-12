@@ -78,7 +78,7 @@
     <button id="share" type="button">Partager le lien</button>
   </div>
   <p class="hint">Envoie ce lien à la personne avec qui tu partages la liste :<br>
-  vous verrez et modifierez la même liste, mise à jour toutes les quelques secondes.</p>
+  vous verrez et modifierez la même liste, synchronisée en temps réel.</p>
 </div>
 
 <script>
@@ -88,81 +88,27 @@
   var listEl=$("list"), emptyEl=$("empty"), countEl=$("count"),
       dotEl=$("dot"), statusEl=$("statusText");
 
-  // ---------- Backends JSON (cloud gratuit, sans compte) ----------
-  var BACKENDS = {
-    npoint: {
-      create: function(data){
-        return fetch("https://api.npoint.io/", {method:"POST",
-          headers:{"Content-Type":"application/json"}, body:JSON.stringify(data)})
-          .then(function(r){ return r.json(); })
-          .then(function(j){ if(!j || !j.id) throw new Error("no id"); return j.id; });
-      },
-      read: function(id){
-        return fetch("https://api.npoint.io/"+encodeURIComponent(id), {cache:"no-store"})
-          .then(function(r){ if(!r.ok) throw new Error(r.status); return r.json(); });
-      },
-      write: function(id, data){
-        return fetch("https://api.npoint.io/"+encodeURIComponent(id), {method:"PUT",
-          headers:{"Content-Type":"application/json"}, body:JSON.stringify(data)})
-          .then(function(r){ if(!r.ok) throw new Error(r.status); });
-      }
-    },
-    extendsclass: {
-      create: function(data){
-        return fetch("https://extendsclass.com/api/json-storage/bin", {method:"POST",
-          headers:{"Content-Type":"application/json"}, body:JSON.stringify(data)})
-          .then(function(r){ return r.json(); })
-          .then(function(j){
-            var id = j && (j.id || (j.uri && j.uri.split("/").pop()));
-            if(!id) throw new Error("no id"); return id;
-          });
-      },
-      read: function(id){
-        return fetch("https://extendsclass.com/api/json-storage/bin/"+encodeURIComponent(id), {cache:"no-store"})
-          .then(function(r){ if(!r.ok) throw new Error(r.status); return r.json(); });
-      },
-      write: function(id, data){
-        return fetch("https://extendsclass.com/api/json-storage/bin/"+encodeURIComponent(id), {method:"PUT",
-          headers:{"Content-Type":"application/json"}, body:JSON.stringify(data)})
-          .then(function(r){ if(!r.ok) throw new Error(r.status); });
-      }
-    },
-    jsonblob: {
-      create: function(data){
-        return fetch("https://jsonblob.com/api/jsonBlob", {method:"POST",
-          headers:{"Content-Type":"application/json","Accept":"application/json"},
-          body:JSON.stringify(data)})
-          .then(function(r){
-            var loc = r.headers.get("Location") || "";
-            var id = loc.split("/").pop();
-            if(!id) throw new Error("no id"); return id;
-          });
-      },
-      read: function(id){
-        return fetch("https://jsonblob.com/api/jsonBlob/"+encodeURIComponent(id), {cache:"no-store"})
-          .then(function(r){ if(!r.ok) throw new Error(r.status); return r.json(); });
-      },
-      write: function(id, data){
-        return fetch("https://jsonblob.com/api/jsonBlob/"+encodeURIComponent(id), {method:"PUT",
-          headers:{"Content-Type":"application/json","Accept":"application/json"},
-          body:JSON.stringify(data)})
-          .then(function(r){ if(!r.ok) throw new Error(r.status); });
-      }
-    }
-  };
-  var ORDER = ["npoint","extendsclass","jsonblob"];
+  // ---------- Identifiant de la liste (dans le lien, après #l=) ----------
+  function newSecret(){
+    var a = new Uint8Array(18);
+    (window.crypto||{}).getRandomValues ? crypto.getRandomValues(a)
+      : a.forEach(function(_,i){ a[i]=Math.floor(Math.random()*256); });
+    return Array.prototype.map.call(a, function(b){
+      return ("0"+b.toString(16)).slice(-2);
+    }).join("");
+  }
+  var secret = null;
+  var m = location.hash.match(/l=([A-Za-z0-9_-]{16,})/);
+  if(m) secret = m[1];
+  if(!secret){
+    secret = newSecret();
+    history.replaceState(null, "", "#l=" + secret);
+  }
+  var TOPIC = "liste-courses/" + secret;
 
   // ---------- État ----------
-  var backend = null, binId = null, items = [], dirty = false, syncing = false;
-
-  function parseHash(){
-    var m = location.hash.match(/l=([a-z]+):([A-Za-z0-9_-]+)/);
-    if(m && BACKENDS[m[1]]){ backend = m[1]; binId = m[2]; }
-  }
-  function setHash(){
-    history.replaceState(null, "", "#l=" + backend + ":" + binId);
-  }
-  function cacheKey(){ return "courses:" + (backend||"local") + ":" + (binId||"local"); }
+  var items = [];
+  function cacheKey(){ return "courses:" + secret; }
   function saveCache(){
     try{ localStorage.setItem(cacheKey(), JSON.stringify(items)); }catch(e){}
   }
@@ -233,61 +179,159 @@
     statusEl.textContent = text;
   }
 
-  // ---------- Synchro ----------
+  // ---------- Fusion ----------
   function payload(){
     var cutoff = now() - 7*24*3600*1000;
-    return { v:1, updated_at: now(),
-      items: items.filter(function(i){ return !(i.deleted && i.updated_at < cutoff); }) };
+    return JSON.stringify({ v:1, updated_at: now(),
+      items: items.filter(function(i){ return !(i.deleted && i.updated_at < cutoff); }) });
   }
+  // Fusionne la liste distante ; renvoie true si le local contient
+  // des données plus récentes que le distant (à republier).
   function merge(remoteItems){
-    if(!Array.isArray(remoteItems)) return;
-    var byId = {};
+    if(!Array.isArray(remoteItems)) return false;
+    var byId = {}, remoteById = {}, localNewer = false;
     items.forEach(function(i){ byId[i.id] = i; });
     remoteItems.forEach(function(r){
       if(!r || !r.id) return;
+      remoteById[r.id] = r;
       var local = byId[r.id];
       if(!local || (r.updated_at||0) > (local.updated_at||0)) byId[r.id] = r;
     });
+    items.forEach(function(i){
+      var r = remoteById[i.id];
+      if(!r || (i.updated_at||0) > (r.updated_at||0)) localNewer = true;
+    });
     items = Object.keys(byId).map(function(k){ return byId[k]; });
+    return localNewer;
   }
-  function push(){
-    if(!backend || !binId || syncing) return Promise.resolve();
-    syncing = true;
-    return BACKENDS[backend].write(binId, payload())
-      .then(function(){ dirty = false; setStatus("ok","Synchronisé"); })
-      .catch(function(){ setStatus("off","Hors ligne — nouvel essai dans quelques secondes"); })
-      .then(function(){ syncing = false; });
+
+  // ---------- Client MQTT minimal (WebSocket, message retenu) ----------
+  var BROKERS = [
+    "wss://broker.hivemq.com:8884/mqtt",
+    "wss://broker.emqx.io:8084/mqtt",
+    "wss://test.mosquitto.org:8081/mqtt"
+  ];
+  var brokerIdx = 0, failures = 0;
+  var ws = null, connected = false, gotRetained = false;
+  var pingTimer = null, reconnectTimer = null, retainedTimer = null;
+  var publishTimer = null;
+
+  function encStr(s){
+    var b = new TextEncoder().encode(s);
+    var out = new Uint8Array(2 + b.length);
+    out[0] = (b.length >> 8) & 0xff; out[1] = b.length & 0xff;
+    out.set(b, 2);
+    return out;
   }
-  function pull(){
-    if(!backend || !binId) return Promise.resolve();
-    return BACKENDS[backend].read(binId)
-      .then(function(data){
-        merge(data && data.items);
+  function packet(type, parts){
+    var len = 0;
+    parts.forEach(function(p){ len += p.length; });
+    var head = [type], n = len;
+    do{
+      var d = n % 128; n = Math.floor(n / 128);
+      if(n > 0) d |= 0x80;
+      head.push(d);
+    }while(n > 0);
+    var out = new Uint8Array(head.length + len);
+    out.set(head, 0);
+    var off = head.length;
+    parts.forEach(function(p){ out.set(p, off); off += p.length; });
+    return out;
+  }
+  function send(bytes){
+    if(ws && ws.readyState === 1) ws.send(bytes);
+  }
+  function publishNow(){
+    if(!connected) return;
+    send(packet(0x31, [encStr(TOPIC), new TextEncoder().encode(payload())]));
+  }
+  function schedulePublish(){
+    if(publishTimer) clearTimeout(publishTimer);
+    publishTimer = setTimeout(publishNow, 250);
+  }
+
+  var rxBuf = new Uint8Array(0);
+  function onData(chunk){
+    var merged = new Uint8Array(rxBuf.length + chunk.length);
+    merged.set(rxBuf, 0); merged.set(chunk, rxBuf.length);
+    rxBuf = merged;
+    while(rxBuf.length >= 2){
+      // longueur restante (varint)
+      var i = 1, mult = 1, len = 0, complete = false;
+      while(i < rxBuf.length && i <= 5){
+        var d = rxBuf[i++];
+        len += (d & 0x7f) * mult; mult *= 128;
+        if(!(d & 0x80)){ complete = true; break; }
+      }
+      if(!complete) return;
+      if(rxBuf.length < i + len) return; // paquet incomplet
+      var pkt = rxBuf.slice(0, i + len);
+      rxBuf = rxBuf.slice(i + len);
+      handlePacket(pkt, i);
+    }
+  }
+  function handlePacket(pkt, headerLen){
+    var type = pkt[0] >> 4;
+    if(type === 2){ // CONNACK
+      if(pkt[headerLen + 1] !== 0){ try{ ws.close(); }catch(e){} return; }
+      connected = true; failures = 0; gotRetained = false;
+      send(packet(0x82, [new Uint8Array([0,1]), encStr(TOPIC), new Uint8Array([0])]));
+      setStatus("ok", "Synchronisé");
+      if(retainedTimer) clearTimeout(retainedTimer);
+      retainedTimer = setTimeout(function(){
+        // Aucun message retenu reçu : si on a une liste locale, on la publie.
+        if(!gotRetained && items.length) publishNow();
+      }, 2500);
+    } else if(type === 3){ // PUBLISH
+      var tlen = (pkt[headerLen] << 8) | pkt[headerLen + 1];
+      var body = pkt.slice(headerLen + 2 + tlen);
+      gotRetained = true;
+      try{
+        var data = JSON.parse(new TextDecoder().decode(body));
+        var localNewer = merge(data && data.items);
         saveCache(); render();
-        if(dirty) return push();
-        setStatus("ok","Synchronisé");
-      })
-      .catch(function(){ setStatus("off","Hors ligne — nouvel essai dans quelques secondes"); });
+        if(localNewer) schedulePublish();
+      }catch(e){}
+    }
+    // SUBACK (9) et PINGRESP (13) : rien à faire
   }
+
+  function connect(){
+    if(reconnectTimer){ clearTimeout(reconnectTimer); reconnectTimer = null; }
+    rxBuf = new Uint8Array(0);
+    var url = BROKERS[brokerIdx % BROKERS.length];
+    try{ ws = new WebSocket(url, "mqtt"); }catch(e){ scheduleReconnect(); return; }
+    ws.binaryType = "arraybuffer";
+    ws.onopen = function(){
+      var cid = "lc-" + Math.random().toString(36).slice(2, 12);
+      send(packet(0x10, [
+        encStr("MQTT"),
+        new Uint8Array([4, 0x02, 0, 60]),
+        encStr(cid)
+      ]));
+    };
+    ws.onmessage = function(ev){ onData(new Uint8Array(ev.data)); };
+    ws.onclose = function(){
+      connected = false;
+      if(pingTimer){ clearInterval(pingTimer); pingTimer = null; }
+      setStatus("off", "Hors ligne — reconnexion…");
+      scheduleReconnect();
+    };
+    ws.onerror = function(){ try{ ws.close(); }catch(e){} };
+    if(pingTimer) clearInterval(pingTimer);
+    pingTimer = setInterval(function(){
+      if(connected) send(new Uint8Array([0xc0, 0x00]));
+    }, 30000);
+  }
+  function scheduleReconnect(){
+    failures++;
+    if(failures >= 2){ brokerIdx++; failures = 0; }
+    if(reconnectTimer) clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(connect, 3000);
+  }
+
   function commit(){
-    saveCache(); render(); dirty = true; push();
-  }
-  function createBin(){
-    var data = payload();
-    var chain = Promise.reject(new Error("start"));
-    ORDER.forEach(function(name){
-      chain = chain.catch(function(){
-        return BACKENDS[name].create(data).then(function(id){
-          backend = name; binId = id;
-        });
-      });
-    });
-    return chain.then(function(){
-      setHash(); saveCache();
-      setStatus("ok","Synchronisé");
-    }).catch(function(){
-      setStatus("off","Synchro indisponible — la liste reste sur ce téléphone pour l'instant");
-    });
+    saveCache(); render(); schedulePublish();
   }
 
   // ---------- Actions ----------
@@ -324,22 +368,11 @@
   });
 
   // ---------- Démarrage ----------
-  parseHash();
   loadCache();
   render();
-  if(backend && binId){
-    pull();
-  } else {
-    createBin();
-  }
-  setInterval(function(){
-    if(document.visibilityState === "visible"){
-      if(backend && binId) pull();
-      else createBin();
-    }
-  }, 4000);
+  connect();
   document.addEventListener("visibilitychange", function(){
-    if(document.visibilityState === "visible" && backend && binId) pull();
+    if(document.visibilityState === "visible" && !connected) connect();
   });
 })();
 </script>
