@@ -3,19 +3,20 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#ff7a59">
+<meta name="theme-color" content="#3f7355">
 <title>Liste de courses</title>
 <style>
   :root{
-    --bg:#f7f5f2; --card:#ffffff; --text:#2b2b2b; --muted:#8a8578;
-    --line:#efe9e0; --border:#e3dcd0;
-    --coral:#ff7a59; --blue:#29b6f6; --pink:#ff4e8d; --green:#2fbf71;
-    --qty-bg:#ffe9e2; --qty-text:#d94f30;
+    --bg:#f6f7f4; --card:#ffffff; --text:#2c332e; --muted:#8a938a;
+    --line:#e7ede8; --border:#dde5dd;
+    --c1:#3f7355; --c2:#639b7d; --c3:#8db9a1; --c4:#2e5a40;
+    --qty-bg:#e3efe7; --qty-text:#35604a;
   }
   @media (prefers-color-scheme: dark){
-    :root{ --bg:#16161a; --card:#1f1f24; --text:#f2f0ea; --muted:#9c978c;
-           --line:#2a2a30; --border:#33333b;
-           --qty-bg:#3a2a24; --qty-text:#ffb38a; }
+    :root{ --bg:#151916; --card:#1e2420; --text:#ecefe9; --muted:#97a198;
+           --line:#2a322c; --border:#323b34;
+           --c1:#6fa287; --c2:#8db9a1; --c3:#a9cbb8; --c4:#5b8a72;
+           --qty-bg:#26362c; --qty-text:#a9cbb8; }
   }
   *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
   body{margin:0; background:var(--bg); color:var(--text); min-height:100vh;
@@ -29,35 +30,35 @@
   #status{display:flex; align-items:center; gap:7px; color:var(--muted);
           font-size:12.5px; margin:2px 2px 16px;}
   #dot{width:8px; height:8px; border-radius:50%; background:var(--muted); flex:none;}
-  #dot.ok{background:var(--green);}
-  #dot.off{background:#f5a623;}
+  #dot.ok{background:var(--c1);}
+  #dot.off{background:#c2a15c;}
   form{display:flex; gap:8px; margin-bottom:14px;}
   input{font:inherit; color:var(--text); background:var(--card);
         border:1.5px solid var(--border); border-radius:10px; padding:13px 14px; outline:none;}
-  input:focus{border-color:var(--coral);}
+  input:focus{border-color:var(--c1);}
   #name{flex:1; min-width:0;}
   #qty{width:74px; text-align:center;}
   button{font:inherit; cursor:pointer; border:none; border-radius:10px;}
   button:active{opacity:.85;}
-  #add{background:var(--coral); color:#fff; width:52px; font-size:25px;
+  #add{background:var(--c1); color:#fff; width:52px; font-size:25px;
        font-weight:700; line-height:1; flex:none;}
   ul{list-style:none; margin:0; padding:0; background:var(--card);
      border:1px solid var(--border); border-radius:12px; overflow:hidden;}
   li{display:flex; align-items:center; gap:12px; padding:14px 15px;
-     border-bottom:1px solid var(--line); border-left:4px solid var(--coral);}
+     border-bottom:1px solid var(--line); border-left:4px solid var(--c1);}
   li:last-child{border-bottom:none;}
-  li:nth-child(4n+1){border-left-color:var(--coral);}
-  li:nth-child(4n+2){border-left-color:var(--blue);}
-  li:nth-child(4n+3){border-left-color:var(--pink);}
-  li:nth-child(4n+4){border-left-color:var(--green);}
-  .check{width:27px; height:27px; border-radius:50%; border:2px solid var(--coral);
+  li:nth-child(4n+1){border-left-color:var(--c1);}
+  li:nth-child(4n+2){border-left-color:var(--c2);}
+  li:nth-child(4n+3){border-left-color:var(--c3);}
+  li:nth-child(4n+4){border-left-color:var(--c4);}
+  .check{width:27px; height:27px; border-radius:50%; border:2px solid var(--c1);
          background:transparent; flex:none; display:flex; align-items:center;
          justify-content:center; color:#fff; font-size:15px; font-weight:700; padding:0;}
-  li:nth-child(4n+1) .check{border-color:var(--coral);}
-  li:nth-child(4n+2) .check{border-color:var(--blue);}
-  li:nth-child(4n+3) .check{border-color:var(--pink);}
-  li:nth-child(4n+4) .check{border-color:var(--green);}
-  li.done .check{background:var(--green); border-color:var(--green);}
+  li:nth-child(4n+1) .check{border-color:var(--c1);}
+  li:nth-child(4n+2) .check{border-color:var(--c2);}
+  li:nth-child(4n+3) .check{border-color:var(--c3);}
+  li:nth-child(4n+4) .check{border-color:var(--c4);}
+  li.done .check{background:var(--c1); border-color:var(--c1);}
   .label{flex:1; min-width:0; font-size:16.5px; overflow-wrap:anywhere;}
   li.done .label{color:var(--muted); text-decoration:line-through;}
   .q{background:var(--qty-bg); color:var(--qty-text); font-size:12.5px; font-weight:700;
@@ -69,7 +70,7 @@
   .actions{display:flex; gap:8px; margin-top:14px;}
   .actions button{flex:1; padding:13px; font-size:14.5px; font-weight:650;
                   background:var(--card); color:var(--text); border:1px solid var(--border);}
-  #share{background:#1287c4; color:#fff; border-color:#1287c4;}
+  #share{background:var(--c4); color:#fff; border-color:var(--c4);}
   .hint{color:var(--muted); font-size:12.5px; text-align:center; margin-top:16px; line-height:1.55;}
 </style>
 </head>
