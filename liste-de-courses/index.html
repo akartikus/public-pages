@@ -157,7 +157,8 @@
     return items.filter(function(i){ return !i.deleted; })
       .sort(function(a,b){
         if(a.done !== b.done) return a.done ? 1 : -1;
-        return a.created_at - b.created_at;
+        return a.name.localeCompare(b.name, "fr",
+          { sensitivity:"base", numeric:true });
       });
   }
   function render(){
