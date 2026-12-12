@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Liste de courses</title>
+<style>
+  :root{
+    --bg:#fafafa; --card:#ffffff; --text:#1a1a1a; --muted:#8a8a8a;
+    --line:#ececec; --accent:#2e7d4f; --accent-soft:#e8f3ec; --danger:#c0392b;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#121212; --card:#1c1c1c; --text:#f2f2f2; --muted:#9a9a9a;
+           --line:#2b2b2b; --accent:#4caf7d; --accent-soft:#1d2b22; }
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  body{margin:0; background:var(--bg); color:var(--text);
+       font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;}
+  .wrap{max-width:560px; margin:0 auto; padding:20px 16px 40px;}
+  header{display:flex; align-items:baseline; justify-content:space-between; gap:12px; margin:8px 2px 4px;}
+  h1{font-size:24px; font-weight:650; margin:0; letter-spacing:-.02em;}
+  #count{color:var(--muted); font-size:14px; white-space:nowrap;}
+  #status{display:flex; align-items:center; gap:6px; color:var(--muted); font-size:12.5px; margin:2px 2px 16px;}
+  #dot{width:7px; height:7px; border-radius:50%; background:var(--muted); flex:none;}
+  #dot.ok{background:var(--accent);}
+  #dot.off{background:#d99a26;}
+  form{display:flex; gap:8px; margin-bottom:14px;}
+  input{font:inherit; color:var(--text); background:var(--card);
+        border:1px solid var(--line); border-radius:12px; padding:13px 14px; outline:none;}
+  input:focus{border-color:var(--accent);}
+  #name{flex:1; min-width:0;}
+  #qty{width:74px; text-align:center;}
+  button{font:inherit; cursor:pointer; border:none; border-radius:12px;}
+  #add{background:var(--accent); color:#fff; width:50px; font-size:22px; line-height:1; flex:none;}
+  #add:active{opacity:.85;}
+  ul{list-style:none; margin:0; padding:0; background:var(--card);
+     border:1px solid var(--line); border-radius:16px; overflow:hidden;}
+  li{display:flex; align-items:center; gap:12px; padding:13px 14px; border-bottom:1px solid var(--line);}
+  li:last-child{border-bottom:none;}
+  .check{width:26px; height:26px; border-radius:50%; border:2px solid var(--line);
+         background:transparent; flex:none; display:flex; align-items:center; justify-content:center;
+         color:#fff; font-size:15px; padding:0;}
+  li.done .check{background:var(--accent); border-color:var(--accent);}
+  .label{flex:1; min-width:0; font-size:16.5px; overflow-wrap:anywhere;}
+  li.done .label{color:var(--muted); text-decoration:line-through;}
+  .q{color:var(--muted); font-size:14px; margin-left:6px;}
+  .del{background:transparent; color:var(--muted); font-size:19px; padding:4px 6px; flex:none;}
+  .del:active{color:var(--danger);}
+  #empty{color:var(--muted); text-align:center; padding:34px 16px; font-size:15px;
+         background:var(--card); border:1px solid var(--line); border-radius:16px;}
+  .actions{display:flex; gap:8px; margin-top:14px;}
+  .actions button{flex:1; padding:12px; font-size:14.5px; background:var(--card);
+                  border:1px solid var(--line); color:var(--text);}
+  .actions button:active{background:var(--accent-soft);}
+  #share{color:var(--accent); font-weight:600;}
+  .hint{color:var(--muted); font-size:12.5px; text-align:center; margin-top:16px; line-height:1.5;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Liste de courses</h1>
+    <span id="count"></span>
+  </header>
+  <div id="status"><span id="dot"></span><span id="statusText">Connexion…</span></div>
+
+  <form id="form">
+    <input id="name" type="text" placeholder="Ajouter un article…" autocomplete="off" enterkeyhint="done">
+    <input id="qty" type="text" placeholder="Qté" autocomplete="off" enterkeyhint="done">
+    <button id="add" type="submit" aria-label="Ajouter">+</button>
+  </form>
+
+  <ul id="list" hidden></ul>
+  <div id="empty">La liste est vide.<br>Ajoute ton premier article ci-dessus.</div>
+
+  <div class="actions">
+    <button id="clear" type="button">Effacer les cochés</button>
+    <button id="share" type="button">Partager le lien</button>
+  </div>
+  <p class="hint">Envoie ce lien à la personne avec qui tu partages la liste :<br>
+  vous verrez et modifierez la même liste, mise à jour toutes les quelques secondes.</p>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var $ = function(id){ return document.getElementById(id); };
+  var listEl=$("list"), emptyEl=$("empty"), countEl=$("count"),
+      dotEl=$("dot"), statusEl=$("statusText");
+
+  // ---------- Backends JSON (cloud gratuit, sans compte) ----------
+  var BACKENDS = {
+    npoint: {
+      create: function(data){
+        return fetch("https://api.npoint.io/", {method:"POST",
+          headers:{"Content-Type":"application/json"}, body:JSON.stringify(data)})
+          .then(function(r){ return r.json(); })
+          .then(function(j){ if(!j || !j.id) throw new Error("no id"); return j.id; });
+      },
+      read: function(id){
+        return fetch("https://api.npoint.io/"+encodeURIComponent(id), {cache:"no-store"})
+          .then(function(r){ if(!r.ok) throw new Error(r.status); return r.json(); });
+      },
+      write: function(id, data){
+        return fetch("https://api.npoint.io/"+encodeURIComponent(id), {method:"PUT",
+          headers:{"Content-Type":"application/json"}, body:JSON.stringify(data)})
+          .then(function(r){ if(!r.ok) throw new Error(r.status); });
+      }
+    },
+    extendsclass: {
+      create: function(data){
+        return fetch("https://extendsclass.com/api/json-storage/bin", {method:"POST",
+          headers:{"Content-Type":"application/json"}, body:JSON.stringify(data)})
+          .then(function(r){ return r.json(); })
+          .then(function(j){
+            var id = j && (j.id || (j.uri && j.uri.split("/").pop()));
+            if(!id) throw new Error("no id"); return id;
+          });
+      },
+      read: function(id){
+        return fetch("https://extendsclass.com/api/json-storage/bin/"+encodeURIComponent(id), {cache:"no-store"})
+          .then(function(r){ if(!r.ok) throw new Error(r.status); return r.json(); });
+      },
+      write: function(id, data){
+        return fetch("https://extendsclass.com/api/json-storage/bin/"+encodeURIComponent(id), {method:"PUT",
+          headers:{"Content-Type":"application/json"}, body:JSON.stringify(data)})
+          .then(function(r){ if(!r.ok) throw new Error(r.status); });
+      }
+    },
+    jsonblob: {
+      create: function(data){
+        return fetch("https://jsonblob.com/api/jsonBlob", {method:"POST",
+          headers:{"Content-Type":"application/json","Accept":"application/json"},
+          body:JSON.stringify(data)})
+          .then(function(r){
+            var loc = r.headers.get("Location") || "";
+            var id = loc.split("/").pop();
+            if(!id) throw new Error("no id"); return id;
+          });
+      },
+      read: function(id){
+        return fetch("https://jsonblob.com/api/jsonBlob/"+encodeURIComponent(id), {cache:"no-store"})
+          .then(function(r){ if(!r.ok) throw new Error(r.status); return r.json(); });
+      },
+      write: function(id, data){
+        return fetch("https://jsonblob.com/api/jsonBlob/"+encodeURIComponent(id), {method:"PUT",
+          headers:{"Content-Type":"application/json","Accept":"application/json"},
+          body:JSON.stringify(data)})
+          .then(function(r){ if(!r.ok) throw new Error(r.status); });
+      }
+    }
+  };
+  var ORDER = ["npoint","extendsclass","jsonblob"];
+
+  // ---------- État ----------
+  var backend = null, binId = null, items = [], dirty = false, syncing = false;
+
+  function parseHash(){
+    var m = location.hash.match(/l=([a-z]+):([A-Za-z0-9_-]+)/);
+    if(m && BACKENDS[m[1]]){ backend = m[1]; binId = m[2]; }
+  }
+  function setHash(){
+    history.replaceState(null, "", "#l=" + backend + ":" + binId);
+  }
+  function cacheKey(){ return "courses:" + (backend||"local") + ":" + (binId||"local"); }
+  function saveCache(){
+    try{ localStorage.setItem(cacheKey(), JSON.stringify(items)); }catch(e){}
+  }
+  function loadCache(){
+    try{
+      var raw = localStorage.getItem(cacheKey());
+      if(raw) items = JSON.parse(raw) || [];
+    }catch(e){}
+  }
+  function uid(){
+    return Date.now().toString(36) + Math.random().toString(36).slice(2,8);
+  }
+  function now(){ return Date.now(); }
+
+  // ---------- Rendu ----------
+  function visible(){
+    return items.filter(function(i){ return !i.deleted; })
+      .sort(function(a,b){
+        if(a.done !== b.done) return a.done ? 1 : -1;
+        return a.created_at - b.created_at;
+      });
+  }
+  function render(){
+    var vis = visible();
+    var remaining = vis.filter(function(i){ return !i.done; }).length;
+    countEl.textContent = vis.length
+      ? remaining + " à prendre" + (vis.length>remaining ? " · " + (vis.length-remaining) + " fait" + (vis.length-remaining>1?"s":"") : "")
+      : "";
+    listEl.innerHTML = "";
+    vis.forEach(function(item){
+      var li = document.createElement("li");
+      if(item.done) li.className = "done";
+      var check = document.createElement("button");
+      check.className = "check"; check.type = "button";
+      check.textContent = item.done ? "✓" : "";
+      check.setAttribute("aria-label", item.done ? "Décocher" : "Cocher");
+      check.addEventListener("click", function(){
+        item.done = !item.done; item.updated_at = now();
+        commit();
+      });
+      var label = document.createElement("span");
+      label.className = "label";
+      label.textContent = item.name;
+      if(item.qty){
+        var q = document.createElement("span");
+        q.className = "q"; q.textContent = "× " + item.qty;
+        label.appendChild(q);
+      }
+      label.addEventListener("click", function(){
+        item.done = !item.done; item.updated_at = now();
+        commit();
+      });
+      var del = document.createElement("button");
+      del.className = "del"; del.type = "button"; del.textContent = "×";
+      del.setAttribute("aria-label", "Supprimer");
+      del.addEventListener("click", function(){
+        item.deleted = true; item.updated_at = now();
+        commit();
+      });
+      li.appendChild(check); li.appendChild(label); li.appendChild(del);
+      listEl.appendChild(li);
+    });
+    listEl.hidden = vis.length === 0;
+    emptyEl.style.display = vis.length === 0 ? "" : "none";
+  }
+  function setStatus(state, text){
+    dotEl.className = state || "";
+    statusEl.textContent = text;
+  }
+
+  // ---------- Synchro ----------
+  function payload(){
+    var cutoff = now() - 7*24*3600*1000;
+    return { v:1, updated_at: now(),
+      items: items.filter(function(i){ return !(i.deleted && i.updated_at < cutoff); }) };
+  }
+  function merge(remoteItems){
+    if(!Array.isArray(remoteItems)) return;
+    var byId = {};
+    items.forEach(function(i){ byId[i.id] = i; });
+    remoteItems.forEach(function(r){
+      if(!r || !r.id) return;
+      var local = byId[r.id];
+      if(!local || (r.updated_at||0) > (local.updated_at||0)) byId[r.id] = r;
+    });
+    items = Object.keys(byId).map(function(k){ return byId[k]; });
+  }
+  function push(){
+    if(!backend || !binId || syncing) return Promise.resolve();
+    syncing = true;
+    return BACKENDS[backend].write(binId, payload())
+      .then(function(){ dirty = false; setStatus("ok","Synchronisé"); })
+      .catch(function(){ setStatus("off","Hors ligne — nouvel essai dans quelques secondes"); })
+      .then(function(){ syncing = false; });
+  }
+  function pull(){
+    if(!backend || !binId) return Promise.resolve();
+    return BACKENDS[backend].read(binId)
+      .then(function(data){
+        merge(data && data.items);
+        saveCache(); render();
+        if(dirty) return push();
+        setStatus("ok","Synchronisé");
+      })
+      .catch(function(){ setStatus("off","Hors ligne — nouvel essai dans quelques secondes"); });
+  }
+  function commit(){
+    saveCache(); render(); dirty = true; push();
+  }
+  function createBin(){
+    var data = payload();
+    var chain = Promise.reject(new Error("start"));
+    ORDER.forEach(function(name){
+      chain = chain.catch(function(){
+        return BACKENDS[name].create(data).then(function(id){
+          backend = name; binId = id;
+        });
+      });
+    });
+    return chain.then(function(){
+      setHash(); saveCache();
+      setStatus("ok","Synchronisé");
+    }).catch(function(){
+      setStatus("off","Synchro indisponible — la liste reste sur ce téléphone pour l'instant");
+    });
+  }
+
+  // ---------- Actions ----------
+  $("form").addEventListener("submit", function(e){
+    e.preventDefault();
+    var name = $("name").value.trim();
+    if(!name) return;
+    items.push({ id: uid(), name: name, qty: $("qty").value.trim(),
+                 done: false, deleted: false,
+                 created_at: now(), updated_at: now() });
+    $("name").value = ""; $("qty").value = "";
+    $("name").focus();
+    commit();
+  });
+  $("clear").addEventListener("click", function(){
+    var changed = false;
+    items.forEach(function(i){
+      if(i.done && !i.deleted){ i.deleted = true; i.updated_at = now(); changed = true; }
+    });
+    if(changed) commit();
+  });
+  $("share").addEventListener("click", function(){
+    var url = location.href;
+    if(navigator.share){
+      navigator.share({ title:"Liste de courses", url:url }).catch(function(){});
+    } else if(navigator.clipboard){
+      navigator.clipboard.writeText(url).then(function(){
+        $("share").textContent = "Lien copié ✓";
+        setTimeout(function(){ $("share").textContent = "Partager le lien"; }, 2000);
+      });
+    } else {
+      prompt("Copie ce lien :", url);
+    }
+  });
+
+  // ---------- Démarrage ----------
+  parseHash();
+  loadCache();
+  render();
+  if(backend && binId){
+    pull();
+  } else {
+    createBin();
+  }
+  setInterval(function(){
+    if(document.visibilityState === "visible"){
+      if(backend && binId) pull();
+      else createBin();
+    }
+  }, 4000);
+  document.addEventListener("visibilitychange", function(){
+    if(document.visibilityState === "visible" && backend && binId) pull();
+  });
+})();
+</script>
+</body>
+</html>
