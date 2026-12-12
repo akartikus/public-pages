@@ -72,6 +72,8 @@
                   background:var(--card); color:var(--text); border:1px solid var(--border);}
   #share{background:var(--c4); color:#fff; border-color:var(--c4);}
   .hint{color:var(--muted); font-size:12.5px; text-align:center; margin-top:16px; line-height:1.55;}
+  #newlist{display:block; margin:14px auto 0; background:none; color:var(--muted);
+           font-size:13px; text-decoration:underline; padding:6px;}
 </style>
 </head>
 <body>
@@ -97,6 +99,7 @@
   </div>
   <p class="hint">Envoie ce lien à la personne avec qui tu partages la liste :<br>
   vous verrez et modifierez la même liste, synchronisée en temps réel.</p>
+  <button id="newlist" type="button">Créer une nouvelle liste</button>
 </div>
 
 <script>
@@ -390,6 +393,23 @@
     } else {
       prompt("Copie ce lien :", url);
     }
+  });
+
+
+  $("newlist").addEventListener("click", function(){
+    if(!confirm("Créer une nouvelle liste vide ?\nL'actuelle restera accessible avec son lien.")) return;
+    secret = newSecret();
+    TOPIC = "liste-courses/" + secret;
+    history.replaceState(null, "", "#l=" + secret);
+    try{ localStorage.setItem("courses:lastSecret", secret); }catch(e){}
+    items = [];
+    loadCache();
+    render();
+    if(retainedTimer){ clearTimeout(retainedTimer); retainedTimer = null; }
+    connected = false;
+    setStatus("", "Connexion…");
+    if(ws){ try{ ws.onclose = null; ws.close(); }catch(e){} }
+    connect();
   });
 
   // ---------- Démarrage ----------
